@@ -22,11 +22,16 @@ planter[:] = (60, 120, 60)
 cv2.rectangle(planter, (40, 40), (160, 260), (90, 150, 90), -1)
 
 if st.button("Run pipeline"):
-    ip = MapillaryProvider() if MAPILLARY_TOKEN else MockImageProvider()
-    pipe = Pipeline(vp, ip, planter, output_dir="outputs")
-    results = pipe.run(51.5074, -0.1278, max_venues=3)
-    for r in results:
-        st.write(r.venue_id, r.qa_status, r.qa_reasons)
-        c1, c2 = st.columns(2)
-        c1.image(r.before_path, caption="before")
-        c2.image(r.after_path, caption="after")
+    try:
+        ip = MapillaryProvider() if MAPILLARY_TOKEN else MockImageProvider()
+        pipe = Pipeline(vp, ip, planter, output_dir="outputs")
+        results = pipe.run(51.5074, -0.1278, max_venues=3)
+        if not results:
+            st.warning("No venues passed QA.")
+        for r in results:
+            st.write(r.venue_id, r.qa_status, r.qa_reasons)
+            c1, c2 = st.columns(2)
+            c1.image(r.before_path, caption="before")
+            c2.image(r.after_path, caption="after")
+    except Exception as e:
+        st.exception(e)
