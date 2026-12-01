@@ -34,7 +34,8 @@ class Pipeline:
                 continue
             # mock image load: generate a placeholder scene
             scene = np.full((720, 1080, 3), 200, dtype=np.uint8)
-            # draw a simple "entrance" rectangle
+            noise = np.random.randint(0, 15, scene.shape, dtype=np.uint8)
+            scene = cv2.add(scene, noise)
             cv2.rectangle(scene, (400, 200), (680, 700), (120, 120, 120), -1)
             cv2.rectangle(scene, (460, 260), (620, 640), (80, 60, 40), -1)
             ok, reasons = img_gate(scene)
