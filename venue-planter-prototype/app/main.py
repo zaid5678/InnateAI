@@ -4,13 +4,15 @@ import streamlit as st
 import cv2
 import numpy as np
 import pandas as pd
-from src.discovery.providers import MockVenueProvider
-from src.imagery.providers import MockImageProvider
+from src.discovery.providers import OSMProvider, MockVenueProvider
+from src.imagery.providers import MapillaryProvider, MockImageProvider
+from src.config import MAPILLARY_TOKEN
 from src.pipeline import Pipeline
 
 st.title("Venue Planter Prototype")
 
-venues = MockVenueProvider().discover(51.5074, -0.1278)
+vp = OSMProvider() if MAPILLARY_TOKEN else MockVenueProvider()
+venues = vp.discover(51.5074, -0.1278)
 st.map(pd.DataFrame({"lat": [v.lat for v in venues], "lon": [v.lon for v in venues]}))
 
 planter = np.zeros((300, 200, 3), dtype=np.uint8)
@@ -18,7 +20,8 @@ planter[:] = (60, 120, 60)
 cv2.rectangle(planter, (40, 40), (160, 260), (90, 150, 90), -1)
 
 if st.button("Run pipeline"):
-    pipe = Pipeline(MockVenueProvider(), MockImageProvider(), planter, output_dir="outputs")
+    ip = MapillaryProvider() if MAPILLARY_TOKEN else MockImageProvider()
+    pipe = Pipeline(vp, ip, planter, output_dir="outputs")
     results = pipe.run(51.5074, -0.1278, max_venues=3)
     for r in results:
         st.write(r.venue_id, r.qa_status, r.qa_reasons)

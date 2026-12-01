@@ -1,5 +1,7 @@
 import os
 import cv2
+import requests
+import numpy as np
 import numpy as np
 from src.models import Venue, CompositeResult
 from src.discovery.qualification import qualify
