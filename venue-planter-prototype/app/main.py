@@ -29,6 +29,7 @@ if st.button("Run pipeline"):
         ip = MapillaryProvider() if MAPILLARY_TOKEN else MockImageProvider()
         pipe = Pipeline(vp, ip, planter, output_dir="outputs")
         results = pipe.run(51.5074, -0.1278, max_venues=3)
+        st.write("venues:", len(venues), "results:", len(results))
         if not results:
             st.warning("No venues passed QA.")
         for r in results:
