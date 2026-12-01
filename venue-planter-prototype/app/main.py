@@ -14,7 +14,8 @@ st.title("Venue Planter Prototype")
 vp = OSMProvider() if MAPILLARY_TOKEN else MockVenueProvider()
 venues = vp.discover(51.5074, -0.1278)
 if not venues:
-    venues = MockVenueProvider().discover(51.5074, -0.1278)
+    vp = MockVenueProvider()
+    venues = vp.discover(51.5074, -0.1278)
 st.map(pd.DataFrame({"lat": [v.lat for v in venues], "lon": [v.lon for v in venues]}))
 
 planter = np.zeros((300, 200, 3), dtype=np.uint8)
