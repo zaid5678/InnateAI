@@ -33,11 +33,20 @@ class Pipeline:
             if best is None:
                 continue
             # mock image load: generate a placeholder scene
-            scene = np.full((720, 1080, 3), 200, dtype=np.uint8)
-            noise = np.random.randint(0, 15, scene.shape, dtype=np.uint8)
+            scene = np.full((720, 1080, 3), 180, dtype=np.uint8)
+            # sky
+            scene[:200, :] = (210, 220, 230)
+            # facade
+            cv2.rectangle(scene, (200, 150), (880, 700), (150, 140, 130), -1)
+            # door
+            cv2.rectangle(scene, (460, 320), (620, 700), (90, 70, 50), -1)
+            # windows
+            cv2.rectangle(scene, (260, 220), (400, 360), (100, 150, 180), -1)
+            cv2.rectangle(scene, (680, 220), (820, 360), (100, 150, 180), -1)
+            # pavement
+            cv2.rectangle(scene, (0, 700), (1080, 720), (160, 160, 160), -1)
+            noise = np.random.randint(0, 8, scene.shape, dtype=np.uint8)
             scene = cv2.add(scene, noise)
-            cv2.rectangle(scene, (400, 200), (680, 700), (120, 120, 120), -1)
-            cv2.rectangle(scene, (460, 260), (620, 640), (80, 60, 40), -1)
             ok, reasons = img_gate(scene)
             if not ok:
                 continue
