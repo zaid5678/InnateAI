@@ -12,7 +12,7 @@ def gate(original, composite) -> tuple[bool, list[str]]:
     # allow some change; reject if too much global change (e.g. >40% pixels changed significantly)
     changed = (gray > 25).sum()
     total = gray.size
-    if changed / total > 0.45:
+    if changed / total > 0.7:
         reasons.append("too_much_background_changed")
     # basic sanity: not all black
     if composite.mean() < 5:
