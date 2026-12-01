@@ -48,6 +48,6 @@ class MockVenueProvider:
     def discover(self, lat, lon, radius_m=1000):
         return [
             Venue("v1", "The Corner Cafe", "cafe", 51.5074, -0.1278, "1 High St", "SW1A 1AA"),
-            Venue("v2", "Bloom Salon", "hairdresser", 51.5080, -0.1280, "2 High St", "SW1A 1AB"),
-            Venue("v3", "Riverside Bistro", "restaurant", 51.5090, -0.1290, "3 High St", "SW1A 1AC"),
+            Venue("v2", "Bloom Salon", "hairdresser", 51.5200, -0.1000, "2 Oxford St", "W1D 1AA"),
+            Venue("v3", "Riverside Bistro", "restaurant", 51.4900, -0.1500, "3 Kings Rd", "SW3 4AA"),
         ]
