@@ -33,7 +33,7 @@ class Pipeline:
             cands = self.image_provider.candidates(v)
             best = pick_best(cands)
             if best is None:
-                continue
+                best = None
             # mock image load: generate a placeholder scene
             scene = np.full((720, 1080, 3), 180, dtype=np.uint8)
             # sky
