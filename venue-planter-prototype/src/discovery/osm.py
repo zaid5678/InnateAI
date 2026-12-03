@@ -35,7 +35,7 @@ ROAD_CLASSES = "primary|secondary|tertiary|residential|unclassified|living_stree
 
 CACHE_DIR = OUTPUT_DIR / "cache" / "overpass"
 OVERPASS_FALLBACK_URLS = (
-    "https://overpass.kumi.systems/api/interpreter",
+    "https://ovp.dresel.systems/api/interpreter",
     "https://overpass.private.coffee/api/interpreter",
 )
 
@@ -54,6 +54,12 @@ def _overpass(query: str) -> dict:
             data = r.json()
             key.write_text(json.dumps(data))
             return data
+        except requests.exceptions.JSONDecodeError as e:
+            body = " ".join(r.text.split())
+            error_marker = body.find("<strong")
+            if error_marker >= 0:
+                body = body[error_marker:]
+            errors.append(f"{endpoint}: invalid JSON response: {body[:240] or e}")
         except requests.HTTPError as e:
             status = e.response.status_code if e.response is not None else None
             if status is not None and 400 <= status < 500 and status not in (408, 429):

@@ -10,7 +10,8 @@ decision is automated and recorded.
 
 ## What happens for each venue
 1. **Discover**: OpenStreetMap (Overpass) returns venues, street centrelines and building footprints for 8 London high streets.
-   If the configured endpoint is unavailable or rate-limited, discovery tries public Overpass mirrors.
+   If the configured endpoint is unavailable or rate-limited, discovery tries independent public mirrors, including DResel's
+   Europe instance. Public endpoints can still have outages.
 2. **Prefilter**: rules reject chains, non-target categories, venues without a street address, and venues not at street level.
 3. **Capture the frontage**: the building footprint gives the facade's position and facing direction. Mapillary images are scored on
    geometry (distance, obliquity, in front of the facade, in view). Panoramas are re-aimed with yaw/pitch/FOV. The configured

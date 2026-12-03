@@ -281,6 +281,7 @@ def test_overpass_fails_over_to_mirror_after_gateway_error(monkeypatch, tmp_path
         def __init__(self, status_code, valid_json=True):
             self.status_code = status_code
             self.valid_json = valid_json
+            self.text = "<html><strong>Error</strong>: database unavailable</html>" if not valid_json else ""
 
         def raise_for_status(self):
             if self.status_code >= 400:
@@ -295,23 +296,23 @@ def test_overpass_fails_over_to_mirror_after_gateway_error(monkeypatch, tmp_path
         calls.append(url)
         if url == "https://primary.example/api/interpreter":
             return Response(502)
-        if url == "https://html-mirror.example/api/interpreter":
+        if url == "https://ovp.dresel.systems/api/interpreter":
             return Response(200, valid_json=False)
         return Response(200)
 
     monkeypatch.setattr(osm, "CACHE_DIR", tmp_path)
     monkeypatch.setattr(osm, "OSM_OVERPASS_URL", "https://primary.example/api/interpreter")
     monkeypatch.setattr(osm, "OVERPASS_FALLBACK_URLS", (
-        "https://html-mirror.example/api/interpreter",
-        "https://json-mirror.example/api/interpreter",
+        "https://ovp.dresel.systems/api/interpreter",
+        "https://overpass.private.coffee/api/interpreter",
     ))
     monkeypatch.setattr(osm.requests, "post", post)
 
     assert osm._overpass("[out:json];node(1);out;") == {"elements": []}
     assert calls == [
         "https://primary.example/api/interpreter",
-        "https://html-mirror.example/api/interpreter",
-        "https://json-mirror.example/api/interpreter",
+        "https://ovp.dresel.systems/api/interpreter",
+        "https://overpass.private.coffee/api/interpreter",
     ]
 
 
