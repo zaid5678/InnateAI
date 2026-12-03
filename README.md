@@ -27,13 +27,15 @@ decision is automated and recorded.
 cd venue-planter-prototype
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env          # live runs need MAPILLARY_TOKEN; Anthropic is the default vision backend
+cp .env.example .env          # set GEMINI_API_KEY and MAPILLARY_TOKEN for hosted live runs
 # product photos live in assets/products/ (heights in products.json). The shipped ones are openly
 # licensed stand-ins for the client's SKUs: replace them, update products.json, delete cutouts/
 
-# For live vision without an Anthropic key, install/run Ollama and pull the default vision model:
-ollama pull qwen2.5vl:7b
-# Then set VISION_BACKEND=ollama in .env (MAPILLARY_TOKEN is still required).
+# Gemini is the hosted default; create a Google AI Studio key for GEMINI_API_KEY.
+# The default Gemini model is gemini-3.6-flash.
+# For local vision without a hosted API key, install/run Ollama, then:
+# ollama pull qwen2.5vl:7b
+# Set VISION_BACKEND=ollama in .env (MAPILLARY_TOKEN is still required).
 streamlit run app/main.py                                  # browse the showcase run, or launch a live run
 python scripts/run_pipeline.py --target 3 --max 40         # CLI; writes outputs/runs/<id>/run.json
 python scripts/run_pipeline.py --target 3 --showcase       # same, and replaces showcase/
@@ -42,10 +44,19 @@ pytest -q                                                  # offline tests: geom
 ```
 
 ## Deploying (Streamlit Community Cloud)
-New app → this repo → main file `venue-planter-prototype/app/main.py`. Under *Secrets*, add `ANTHROPIC_API_KEY` and
-`MAPILLARY_TOKEN` for live runs using the default Anthropic backend. The showcase works without secrets. Ollama can
-also be selected, but the configured `OLLAMA_BASE_URL` must be reachable from the Streamlit host; a local Ollama
-instance on your own computer is not reachable from Streamlit Community Cloud.
+New app → this repo → main file `venue-planter-prototype/app/main.py`. To let visitors launch live runs without
+their own keys, store the app owner's credentials under *Secrets*:
+
+```toml
+VISION_BACKEND = "gemini"
+GEMINI_API_KEY = "..."
+MAPILLARY_TOKEN = "..."
+```
+
+Create a Gemini key in [Google AI Studio](https://aistudio.google.com/apikey). The app sends vision requests with
+that server-side key; visitors don't need a provider key. Gemini free-tier quotas and data-use terms apply. The
+showcase works without secrets. Ollama can also be selected, but its `OLLAMA_BASE_URL` must be reachable from the
+Streamlit host; an Ollama instance running on your own computer is not reachable from Streamlit Community Cloud.
 
 ## Layout
 ```

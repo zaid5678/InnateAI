@@ -240,12 +240,12 @@ human approving individual images.
 
 <!-- COSTS -->
 
-- **Cost levers, in order:** route the frame and fit check (the bulk of the calls) to a cheaper model, keeping Opus for the
-  final judge; use the Message Batches API (50% off) since nothing is latency-sensitive offline; cache every Overpass, Mapillary and vision
-  result by image id, so re-runs and seasonal refreshes are nearly free; and skip the vision call entirely when the geometry or pixel checks fail
-  (already done: most venues never reach a paid call).
+- **Cost levers, in order:** use a fast vision model for frame and fit checks, reserving a stronger model for the final judge;
+  use a provider's batch API where available; cache every Overpass, Mapillary and vision result by image id, so re-runs and seasonal
+  refreshes are nearly free; and skip the vision call entirely when the geometry or pixel checks fail (already done: most venues
+  never reach a paid call).
 - **Throughput:** venues are independent, so it's a queue of venue ids with N stateless workers. Rate limits (Overpass ~2 req/s,
-  Mapillary, Anthropic) are the only shared constraint; the code already retries with backoff.
+  Mapillary and the selected vision provider) are shared constraints.
 - **Quality monitoring without eyeballing every image:** track per-gate pass rates and reject-reason mix per run (all already in
   `run.json`) and alert on drift. Spot-audit a random 1% of *delivered* visuals by a person, which calibrates the judge rather than
   approving individual images. Logging owner replies would give the real accept/reject labels for tuning thresholds.

@@ -85,6 +85,8 @@ def live_run_panel() -> Path | None:
     required = ["MAPILLARY_TOKEN"]
     if config.VISION_BACKEND == "anthropic":
         required.append("ANTHROPIC_API_KEY")
+    elif config.VISION_BACKEND == "gemini":
+        required.append("GEMINI_API_KEY")
     missing = [k for k in required if not getattr(config, k)]
     if missing:
         st.sidebar.warning(f"Live runs need {', '.join(missing)} (env or Streamlit secrets).")
@@ -94,11 +96,16 @@ def live_run_panel() -> Path | None:
             f"Vision: local Ollama at {config.OLLAMA_BASE_URL} · model {config.VISION_MODEL}. "
             "Keep Ollama running and pull the model before starting."
         )
+    elif config.VISION_BACKEND == "gemini":
+        st.sidebar.caption(f"Vision: hosted Gemini · model {config.VISION_MODEL}")
     areas = st.sidebar.multiselect("Search areas", list(SEARCH_AREAS), default=list(SEARCH_AREAS)[:3])
     target = st.sidebar.slider("Stop after N delivered visuals", 1, 3, 1)
     max_c = st.sidebar.slider("Max venues to try (cost cap)", 4, 40, 16)
     seed = st.sidebar.text_input("Shuffle seed", value=time.strftime("%Y%m%d"))
-    st.sidebar.caption("Typical: 3-6 min and ~$0.05-0.10 of vision calls per venue tried.")
+    if config.VISION_BACKEND == "anthropic":
+        st.sidebar.caption("Typical: 3-6 min and ~$0.05-0.10 of vision calls per venue tried.")
+    elif config.VISION_BACKEND == "gemini":
+        st.sidebar.caption("Gemini usage follows your Google AI Studio quota and pricing.")
     if not st.sidebar.button("▶ Run pipeline", type="primary", disabled=not areas):
         return None
 

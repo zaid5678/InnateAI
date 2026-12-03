@@ -1,4 +1,4 @@
-"""Claude vision calls. Every automated judgement in the pipeline goes through here.
+"""Vision calls. Every automated judgement in the pipeline goes through here.
 
 Three calls:
   * assess_frame     - is this image a usable, correctly-identified, well-framed view of
@@ -6,8 +6,8 @@ Three calls:
   * refine_door      - tight door-leaf bounding box on a zoomed crop (scale reference)
   * judge_composite  - would we send this "after" image to the owner?
 
-Responses are schema-validated (Pydantic via messages.parse) so downstream code never
-string-matches model output.
+Responses are validated against Pydantic schemas so downstream code never string-matches
+model output.
 """
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ import numpy as np
 import requests
 from pydantic import BaseModel, Field
 
-from src.config import ANTHROPIC_API_KEY, OLLAMA_BASE_URL, VISION_BACKEND, VISION_MODEL
+from src.config import ANTHROPIC_API_KEY, GEMINI_API_KEY, OLLAMA_BASE_URL, VISION_BACKEND, VISION_MODEL
 
 _client: Optional[anthropic.Anthropic] = None
 _usage_lock = threading.Lock()
@@ -34,11 +34,17 @@ T = TypeVar("T", bound=BaseModel)
 def usage_summary() -> dict:
     with _usage_lock:
         out = {k: dict(v) for k, v in USAGE.items()}
-    pin, pout = PRICE_PER_MTOK.get(VISION_MODEL, (0, 0))
     total_in = sum(v["input_tokens"] for v in out.values())
     total_out = sum(v["output_tokens"] for v in out.values())
+    rates = PRICE_PER_MTOK.get(VISION_MODEL)
+    estimated_cost = None
+    if VISION_BACKEND == "anthropic" and rates:
+        pin, pout = rates
+        estimated_cost = round(total_in / 1e6 * pin + total_out / 1e6 * pout, 3)
+    elif VISION_BACKEND == "ollama":
+        estimated_cost = 0.0
     return {"by_call": out, "input_tokens": total_in, "output_tokens": total_out,
-            "est_cost_usd": round(total_in / 1e6 * pin + total_out / 1e6 * pout, 3)}
+            "est_cost_usd": estimated_cost}
 
 
 def reset_usage() -> None:
@@ -76,6 +82,65 @@ def _parse_vision(name: str, schema: type[T], max_tokens: int, system: str | Non
         resp = client().messages.parse(**options)
         _check(resp, name)
         return resp.parsed_output
+
+    if VISION_BACKEND == "gemini":
+        if not GEMINI_API_KEY:
+            raise RuntimeError("GEMINI_API_KEY is required when VISION_BACKEND=gemini")
+        contents = []
+        for message in messages:
+            parts = []
+            for block in message["content"]:
+                if block["type"] == "text":
+                    parts.append({"text": block["text"]})
+                elif block["type"] == "image":
+                    source = block["source"]
+                    parts.append({
+                        "inlineData": {
+                            "mimeType": source["media_type"],
+                            "data": source["data"],
+                        },
+                    })
+                else:
+                    raise ValueError(f"Unsupported vision content block: {block['type']}")
+            role = "model" if message["role"] == "assistant" else message["role"]
+            contents.append({"role": role, "parts": parts})
+
+        request_body = {
+            "contents": contents,
+            "generationConfig": {
+                "responseMimeType": "application/json",
+                "responseJsonSchema": schema.model_json_schema(),
+                "maxOutputTokens": max_tokens,
+            },
+        }
+        if system:
+            request_body["systemInstruction"] = {"parts": [{"text": system}]}
+        try:
+            response = requests.post(
+                f"https://generativelanguage.googleapis.com/v1beta/models/{VISION_MODEL}:generateContent",
+                headers={"x-goog-api-key": GEMINI_API_KEY},
+                json=request_body,
+                timeout=120,
+            )
+        except requests.ConnectionError as exc:
+            raise RuntimeError("Could not connect to the Gemini API") from exc
+        response.raise_for_status()
+        result = response.json()
+        candidates = result.get("candidates", [])
+        if not candidates:
+            reason = result.get("promptFeedback", {}).get("blockReason", "no candidate returned")
+            raise RuntimeError(f"Gemini returned no candidate: {reason}")
+        candidate = candidates[0]
+        text = "".join(
+            part["text"] for part in candidate.get("content", {}).get("parts", [])
+            if "text" in part
+        )
+        if not text:
+            raise RuntimeError(f"Gemini returned no text (finishReason={candidate.get('finishReason')})")
+        parsed = schema.model_validate_json(text)
+        usage = result.get("usageMetadata", {})
+        _record_usage(name, usage.get("promptTokenCount", 0), usage.get("candidatesTokenCount", 0))
+        return parsed
 
     ollama_messages = []
     for message in messages:

@@ -215,6 +215,54 @@ def test_ollama_vision_call_validates_json_schema(monkeypatch):
     assert llm.usage_summary()["output_tokens"] == 8
 
 
+def test_gemini_vision_call_sends_schema_and_parses_response(monkeypatch):
+    payload = {}
+
+    class Response:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {
+                "candidates": [{
+                    "content": {"parts": [{"text": '{"door_visible":true,"door_box":{"x0":100,"y0":200,"x1":500,"y1":900},"threshold_y":900}'}]},
+                    "finishReason": "STOP",
+                }],
+                "usageMetadata": {"promptTokenCount": 17, "candidatesTokenCount": 9},
+            }
+
+    def post(url, headers, json, timeout):
+        payload.update(url=url, headers=headers, body=json, timeout=timeout)
+        return Response()
+
+    monkeypatch.setattr(llm, "VISION_BACKEND", "gemini")
+    monkeypatch.setattr(llm, "VISION_MODEL", "gemini-3.6-flash")
+    monkeypatch.setattr(llm, "GEMINI_API_KEY", "test-key")
+    monkeypatch.setattr(llm.requests, "post", post)
+    llm.reset_usage()
+
+    result = llm.refine_door(np.zeros((100, 100, 3), dtype=np.uint8))
+
+    assert result.door_visible
+    assert payload["url"].endswith("/models/gemini-3.6-flash:generateContent")
+    assert payload["headers"]["x-goog-api-key"] == "test-key"
+    assert payload["body"]["generationConfig"]["responseMimeType"] == "application/json"
+    assert payload["body"]["generationConfig"]["responseJsonSchema"]["properties"]["door_visible"]
+    assert payload["body"]["contents"][0]["parts"][0]["inlineData"]["mimeType"] == "image/jpeg"
+    assert llm.usage_summary()["input_tokens"] == 17
+    assert llm.usage_summary()["output_tokens"] == 9
+    assert llm.usage_summary()["est_cost_usd"] is None
+
+
+def test_gemini_vision_call_requires_server_key(monkeypatch):
+    monkeypatch.setattr(llm, "VISION_BACKEND", "gemini")
+    monkeypatch.setattr(llm, "GEMINI_API_KEY", "")
+    monkeypatch.setattr(llm.requests, "post", lambda *args, **kwargs: pytest.fail("unexpected API call"))
+
+    with pytest.raises(RuntimeError, match="GEMINI_API_KEY is required"):
+        llm.refine_door(np.zeros((100, 100, 3), dtype=np.uint8))
+
+
 def test_prefilter_rejects_chains_and_missing_address():
     v = _venue(0)
     assert prefilter.prefilter(v).accepted
