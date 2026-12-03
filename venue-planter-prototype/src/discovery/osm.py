@@ -49,7 +49,7 @@ def _overpass(query: str) -> dict:
     errors = []
     for endpoint in endpoints:
         try:
-            r = requests.post(endpoint, data={"data": query}, headers={"User-Agent": USER_AGENT}, timeout=90)
+            r = requests.post(endpoint, data={"data": query}, headers={"User-Agent": USER_AGENT}, timeout=45)
             r.raise_for_status()
             data = r.json()
             key.write_text(json.dumps(data))

@@ -278,29 +278,40 @@ def test_overpass_fails_over_to_mirror_after_gateway_error(monkeypatch, tmp_path
     calls = []
 
     class Response:
-        def __init__(self, status_code):
+        def __init__(self, status_code, valid_json=True):
             self.status_code = status_code
+            self.valid_json = valid_json
 
         def raise_for_status(self):
             if self.status_code >= 400:
                 raise osm.requests.HTTPError(f"{self.status_code} Server Error", response=self)
 
         def json(self):
+            if not self.valid_json:
+                raise osm.requests.exceptions.JSONDecodeError("invalid JSON", "<html>", 0)
             return {"elements": []}
 
     def post(url, **kwargs):
         calls.append(url)
-        return Response(502 if url == "https://primary.example/api/interpreter" else 200)
+        if url == "https://primary.example/api/interpreter":
+            return Response(502)
+        if url == "https://html-mirror.example/api/interpreter":
+            return Response(200, valid_json=False)
+        return Response(200)
 
     monkeypatch.setattr(osm, "CACHE_DIR", tmp_path)
     monkeypatch.setattr(osm, "OSM_OVERPASS_URL", "https://primary.example/api/interpreter")
-    monkeypatch.setattr(osm, "OVERPASS_FALLBACK_URLS", ("https://mirror.example/api/interpreter",))
+    monkeypatch.setattr(osm, "OVERPASS_FALLBACK_URLS", (
+        "https://html-mirror.example/api/interpreter",
+        "https://json-mirror.example/api/interpreter",
+    ))
     monkeypatch.setattr(osm.requests, "post", post)
 
     assert osm._overpass("[out:json];node(1);out;") == {"elements": []}
     assert calls == [
         "https://primary.example/api/interpreter",
-        "https://mirror.example/api/interpreter",
+        "https://html-mirror.example/api/interpreter",
+        "https://json-mirror.example/api/interpreter",
     ]
 
 
