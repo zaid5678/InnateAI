@@ -12,23 +12,27 @@ decision is automated and recorded.
 1. **Discover**: OpenStreetMap (Overpass) returns venues, street centrelines and building footprints for 8 London high streets.
 2. **Prefilter**: rules reject chains, non-target categories, venues without a street address, and venues not at street level.
 3. **Capture the frontage**: the building footprint gives the facade's position and facing direction. Mapillary images are scored on
-   geometry (distance, obliquity, in front of the facade, in view). Panoramas are re-aimed with yaw/pitch/FOV. Claude finds the venue
-   by its signage, checks the entrance is usable, and localises the door. The frame is re-cropped on the door.
+   geometry (distance, obliquity, in front of the facade, in view). Panoramas are re-aimed with yaw/pitch/FOV. The configured
+   vision model finds the venue by its signage, checks the entrance is usable, and localises the door. The frame is re-cropped on the door.
    Fallback order: Street View (only if keyed), up to 3 Mapillary framings, then up to 3 website photos.
 4. **Venue fit**: reject frontages that are already well dressed, or that have no pavement space.
 5. **Composite**: the real product cutout is scaled from the door height (2.05 m) with a perspective
    correction from the shopfront base and top lines. It's light-matched, given contact and cast shadows, and blended so that every
    other pixel is left bit-identical.
 6. **QA**: deterministic checks (scene unaltered, door not blocked, scale ratio, product colour and structure fidelity), then a strict
-   Claude judge that sees the before, the after and the reference product photo.
+   vision-model judge that sees the before, the after and the reference product photo.
 
 ## Run it locally
 ```bash
 cd venue-planter-prototype
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env          # add ANTHROPIC_API_KEY and MAPILLARY_TOKEN
+cp .env.example .env          # live runs need MAPILLARY_TOKEN; Anthropic is the default vision backend
 # put the client's product photos in assets/products/ (heights in assets/products/products.json)
+
+# For live vision without an Anthropic key, install/run Ollama and pull the default vision model:
+ollama pull qwen2.5vl:7b
+# Then set VISION_BACKEND=ollama in .env (MAPILLARY_TOKEN is still required).
 
 streamlit run app/main.py                                  # browse the showcase run, or launch a live run
 python scripts/run_pipeline.py --target 3 --max 40         # CLI; writes outputs/runs/<id>/run.json
@@ -39,7 +43,9 @@ pytest -q                                                  # offline tests: geom
 
 ## Deploying (Streamlit Community Cloud)
 New app → this repo → main file `venue-planter-prototype/app/main.py`. Under *Secrets*, add `ANTHROPIC_API_KEY` and
-`MAPILLARY_TOKEN`. Without secrets the app still serves the showcase run; the secrets are only needed for live runs.
+`MAPILLARY_TOKEN` for live runs using the default Anthropic backend. The showcase works without secrets. Ollama can
+also be selected, but the configured `OLLAMA_BASE_URL` must be reachable from the Streamlit host; a local Ollama
+instance on your own computer is not reachable from Streamlit Community Cloud.
 
 ## Layout
 ```
@@ -49,7 +55,7 @@ venue-planter-prototype/
   src/imagery/             Mapillary scoring + framing, website/Street View fallbacks, capture gate
   src/compositing/         product cutouts, door-based scale/placement, render (light, shadow, blend)
   src/quality/             composite rejection criteria
-  src/llm.py               all Claude vision prompts + Pydantic schemas
+  src/llm.py               vision prompts, provider adapters + Pydantic schemas
   src/pipeline.py          orchestration, run.json
   assets/products/         client reference photos (+ cached cutouts)
   showcase/                committed run shown by default in the app

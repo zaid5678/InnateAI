@@ -11,6 +11,7 @@ from src.compositing import placement, render
 from src.compositing.products import cutout
 from src.discovery import prefilter
 from src.imagery import capture, framing, mapillary
+from src import llm
 from src.llm import Box, FrameVerdict
 from src.models import Venue
 from src.quality import composite_qa
@@ -176,6 +177,42 @@ def test_frame_gate():
 def test_fit_gate():
     assert capture.judge_fit(_verdict()).accepted
     assert "already_well_dressed" in capture.judge_fit(_verdict(frontage_dressing="well_dressed")).reasons
+
+
+def test_ollama_vision_call_validates_json_schema(monkeypatch):
+    payload = {}
+
+    class Response:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {
+                "message": {"content": '{"door_visible":true,"door_box":{"x0":100,"y0":200,"x1":500,"y1":900},"threshold_y":900}'},
+                "prompt_eval_count": 12,
+                "eval_count": 8,
+            }
+
+    def post(url, json, timeout):
+        payload.update(url=url, body=json, timeout=timeout)
+        return Response()
+
+    monkeypatch.setattr(llm, "VISION_BACKEND", "ollama")
+    monkeypatch.setattr(llm, "VISION_MODEL", "qwen2.5vl:7b")
+    monkeypatch.setattr(llm, "OLLAMA_BASE_URL", "http://localhost:11434")
+    monkeypatch.setattr(llm.requests, "post", post)
+    llm.reset_usage()
+
+    result = llm.refine_door(np.zeros((100, 100, 3), dtype=np.uint8))
+
+    assert result.door_visible
+    assert result.door_box == Box(x0=100, y0=200, x1=500, y1=900)
+    assert payload["url"] == "http://localhost:11434/api/chat"
+    assert payload["body"]["model"] == "qwen2.5vl:7b"
+    assert payload["body"]["format"]["properties"]["door_visible"]
+    assert len(payload["body"]["messages"][0]["images"]) == 1
+    assert llm.usage_summary()["input_tokens"] == 12
+    assert llm.usage_summary()["output_tokens"] == 8
 
 
 def test_prefilter_rejects_chains_and_missing_address():

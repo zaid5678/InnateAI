@@ -82,10 +82,18 @@ def reasons(v: dict, accepted: bool | None = False) -> str:
 
 def live_run_panel() -> Path | None:
     st.sidebar.subheader("Live run")
-    missing = [k for k in ("ANTHROPIC_API_KEY", "MAPILLARY_TOKEN") if not getattr(config, k)]
+    required = ["MAPILLARY_TOKEN"]
+    if config.VISION_BACKEND == "anthropic":
+        required.append("ANTHROPIC_API_KEY")
+    missing = [k for k in required if not getattr(config, k)]
     if missing:
         st.sidebar.warning(f"Live runs need {', '.join(missing)} (env or Streamlit secrets).")
         return None
+    if config.VISION_BACKEND == "ollama":
+        st.sidebar.caption(
+            f"Vision: local Ollama at {config.OLLAMA_BASE_URL} · model {config.VISION_MODEL}. "
+            "Keep Ollama running and pull the model before starting."
+        )
     areas = st.sidebar.multiselect("Search areas", list(SEARCH_AREAS), default=list(SEARCH_AREAS)[:3])
     target = st.sidebar.slider("Stop after N delivered visuals", 1, 3, 1)
     max_c = st.sidebar.slider("Max venues to try (cost cap)", 4, 40, 16)

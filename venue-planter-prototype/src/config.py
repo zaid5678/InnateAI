@@ -34,7 +34,11 @@ GOOGLE_MAPS_API_KEY = _get("GOOGLE_MAPS_API_KEY")  # optional: enables Street Vi
 OSM_OVERPASS_URL = _get("OSM_OVERPASS_URL", "https://overpass-api.de/api/interpreter")
 
 # Vision model used for every judgement (venue fit, frame usability, door localisation, composite QA).
-VISION_MODEL = _get("VISION_MODEL", "claude-opus-5-5")
+VISION_BACKEND = _get("VISION_BACKEND", "anthropic").lower()
+if VISION_BACKEND not in {"anthropic", "ollama"}:
+    raise ValueError(f"Unsupported VISION_BACKEND {VISION_BACKEND!r}; use 'anthropic' or 'ollama'")
+VISION_MODEL = _get("VISION_MODEL", "qwen2.5vl:7b" if VISION_BACKEND == "ollama" else "claude-opus-5-5")
+OLLAMA_BASE_URL = _get("OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/")
 
 def _path(name: str, default: Path) -> Path:
     p = Path(_get(name, str(default)))

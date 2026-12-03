@@ -14,19 +14,21 @@ from __future__ import annotations
 import base64
 import threading
 from collections import defaultdict
-from typing import Literal, Optional
+from typing import Literal, Optional, TypeVar
 
 import anthropic
 import cv2
 import numpy as np
+import requests
 from pydantic import BaseModel, Field
 
-from src.config import ANTHROPIC_API_KEY, VISION_MODEL
+from src.config import ANTHROPIC_API_KEY, OLLAMA_BASE_URL, VISION_BACKEND, VISION_MODEL
 
 _client: Optional[anthropic.Anthropic] = None
 _usage_lock = threading.Lock()
 USAGE: dict[str, dict[str, int]] = defaultdict(lambda: {"calls": 0, "input_tokens": 0, "output_tokens": 0})
 PRICE_PER_MTOK = {"claude-opus-5-5": (4.0, 20.0), "claude-sonnet-5-5": (2.0, 10.0), "claude-haiku-5-5": (0.10, 0.50)}
+T = TypeVar("T", bound=BaseModel)
 
 
 def usage_summary() -> dict:
@@ -49,6 +51,70 @@ def client() -> anthropic.Anthropic:
     if _client is None:
         _client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY or None, max_retries=3, timeout=120)
     return _client
+
+
+def _record_usage(name: str, input_tokens: int, output_tokens: int) -> None:
+    with _usage_lock:
+        u = USAGE[name]
+        u["calls"] += 1
+        u["input_tokens"] += input_tokens
+        u["output_tokens"] += output_tokens
+
+
+def _parse_vision(name: str, schema: type[T], max_tokens: int, system: str | None,
+                  messages: list[dict], effort: str) -> T:
+    if VISION_BACKEND == "anthropic":
+        options = {
+            "model": VISION_MODEL,
+            "max_tokens": max_tokens,
+            "output_config": {"effort": effort},
+            "messages": messages,
+            "output_format": schema,
+        }
+        if system is not None:
+            options["system"] = system
+        resp = client().messages.parse(**options)
+        _check(resp, name)
+        return resp.parsed_output
+
+    ollama_messages = []
+    for message in messages:
+        text, images = [], []
+        for block in message["content"]:
+            if block["type"] == "text":
+                text.append(block["text"])
+            elif block["type"] == "image":
+                images.append(block["source"]["data"])
+            else:
+                raise ValueError(f"Unsupported vision content block: {block['type']}")
+        ollama_message = {"role": message["role"], "content": "\n".join(text)}
+        if images:
+            ollama_message["images"] = images
+        ollama_messages.append(ollama_message)
+
+    if system:
+        ollama_messages.insert(0, {"role": "system", "content": system})
+    try:
+        response = requests.post(
+            f"{OLLAMA_BASE_URL}/api/chat",
+            json={
+                "model": VISION_MODEL,
+                "messages": ollama_messages,
+                "stream": False,
+                "format": schema.model_json_schema(),
+                "options": {"temperature": 0, "num_predict": max_tokens},
+            },
+            timeout=300,
+        )
+    except requests.ConnectionError as exc:
+        raise RuntimeError(
+            f"Could not connect to Ollama at {OLLAMA_BASE_URL}; start Ollama and pull model {VISION_MODEL!r}"
+        ) from exc
+    response.raise_for_status()
+    result = response.json()
+    parsed = schema.model_validate_json(result["message"]["content"])
+    _record_usage(name, result.get("prompt_eval_count", 0), result.get("eval_count", 0))
+    return parsed
 
 
 # ----------------------------------------------------------------------------- image helpers
@@ -176,16 +242,10 @@ The camera was aimed from map coordinates, which are often 5-15 m off, so the ve
 the frame, or absent. Find THIS venue's shopfront by its signage (or, if no sign is legible, the storefront
 nearest the centre that is consistent with the venue type) and judge that shopfront and ITS door.
 door_box must be the door of the venue you identified. Report every field of the schema."""
-    resp = client().messages.parse(
-        model=VISION_MODEL,
-        max_tokens=4000,
-        system=FRAME_SYSTEM,
-        output_config={"effort": "low"},
-        messages=[{"role": "user", "content": [encode_jpeg(with_grid(img)), {"type": "text", "text": prompt}]}],
-        output_format=FrameVerdict,
+    return _parse_vision(
+        "assess_frame", FrameVerdict, 4000, FRAME_SYSTEM,
+        [{"role": "user", "content": [encode_jpeg(with_grid(img)), {"type": "text", "text": prompt}]}], "low",
     )
-    _check(resp, "assess_frame")
-    return resp.parsed_output
 
 
 def refine_door(crop: np.ndarray) -> DoorRefine:
@@ -194,21 +254,16 @@ def refine_door(crop: np.ndarray) -> DoorRefine:
     if max(h, w) < 1000:
         s = 1000 / max(h, w)
         crop = cv2.resize(crop, (int(w * s), int(h * s)), interpolation=cv2.INTER_CUBIC)
-    resp = client().messages.parse(
-        model=VISION_MODEL,
-        max_tokens=2000,
-        output_config={"effort": "low"},
-        messages=[{"role": "user", "content": [
+    return _parse_vision(
+        "refine_door", DoorRefine, 2000, None,
+        [{"role": "user", "content": [
             encode_jpeg(with_grid(crop, step=100)),
             {"type": "text", "text": "This is a zoomed crop around a shop's street door. Using the yellow 0-1000 grid, give a TIGHT "
                                      "box around the door leaf/opening only: top edge = top of the door leaf (NOT the fanlight, "
                                      "transom window or fascia sign above it), bottom edge = threshold where it meets the step/"
                                      "pavement, sides = door frame. Also give threshold_y."},
-        ]}],
-        output_format=DoorRefine,
+        ]}], "low",
     )
-    _check(resp, "refine_door")
-    return resp.parsed_output
 
 
 JUDGE_SYSTEM = """You are the final quality gate before an AI-generated mock-up is emailed to a real business owner. \
@@ -219,29 +274,19 @@ and no hard failure."""
 
 
 def judge_composite(before: np.ndarray, after: np.ndarray, product_ref: np.ndarray, venue_name: str) -> CompositeVerdict:
-    resp = client().messages.parse(
-        model=VISION_MODEL,
-        max_tokens=4000,
-        system=JUDGE_SYSTEM,
-        output_config={"effort": "medium"},
-        messages=[{"role": "user", "content": [
+    return _parse_vision(
+        "judge_composite", CompositeVerdict, 4000, JUDGE_SYSTEM,
+        [{"role": "user", "content": [
             {"type": "text", "text": "BEFORE:"}, encode_jpeg(before),
             {"type": "text", "text": "AFTER:"}, encode_jpeg(after),
             {"type": "text", "text": "REFERENCE product:"}, encode_jpeg(product_ref, max_dim=800),
             {"type": "text", "text": f"Venue: {venue_name}. Judge the AFTER image."},
-        ]}],
-        output_format=CompositeVerdict,
+        ]}], "medium",
     )
-    _check(resp, "judge_composite")
-    return resp.parsed_output
 
 
 def _check(resp, name: str) -> None:
-    with _usage_lock:
-        u = USAGE[name]
-        u["calls"] += 1
-        u["input_tokens"] += resp.usage.input_tokens
-        u["output_tokens"] += resp.usage.output_tokens
+    _record_usage(name, resp.usage.input_tokens, resp.usage.output_tokens)
     if resp.stop_reason == "refusal":
         raise RuntimeError(f"model refused: {getattr(resp, 'stop_details', None)}")
     if resp.parsed_output is None:
