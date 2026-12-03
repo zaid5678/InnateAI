@@ -9,7 +9,7 @@ import pytest
 from src import geo
 from src.compositing import placement, render
 from src.compositing.products import cutout
-from src.discovery import prefilter
+from src.discovery import osm, prefilter
 from src.imagery import capture, framing, mapillary
 from src import llm
 from src.llm import Box, FrameVerdict
@@ -272,6 +272,36 @@ def test_prefilter_rejects_chains_and_missing_address():
     noaddr = _venue(0)
     noaddr.housenumber = None
     assert "no_street_address" in prefilter.prefilter(noaddr).reasons
+
+
+def test_overpass_fails_over_to_mirror_after_gateway_error(monkeypatch, tmp_path):
+    calls = []
+
+    class Response:
+        def __init__(self, status_code):
+            self.status_code = status_code
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                raise osm.requests.HTTPError(f"{self.status_code} Server Error", response=self)
+
+        def json(self):
+            return {"elements": []}
+
+    def post(url, **kwargs):
+        calls.append(url)
+        return Response(502 if url == "https://primary.example/api/interpreter" else 200)
+
+    monkeypatch.setattr(osm, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(osm, "OSM_OVERPASS_URL", "https://primary.example/api/interpreter")
+    monkeypatch.setattr(osm, "OVERPASS_FALLBACK_URLS", ("https://mirror.example/api/interpreter",))
+    monkeypatch.setattr(osm.requests, "post", post)
+
+    assert osm._overpass("[out:json];node(1);out;") == {"elements": []}
+    assert calls == [
+        "https://primary.example/api/interpreter",
+        "https://mirror.example/api/interpreter",
+    ]
 
 
 def test_line_y_interpolates():

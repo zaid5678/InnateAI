@@ -34,6 +34,10 @@ SHOPS = "hairdresser|beauty|barber|bakery|deli|nails"
 ROAD_CLASSES = "primary|secondary|tertiary|residential|unclassified|living_street|pedestrian|trunk"
 
 CACHE_DIR = OUTPUT_DIR / "cache" / "overpass"
+OVERPASS_FALLBACK_URLS = (
+    "https://overpass.kumi.systems/api/interpreter",
+    "https://overpass.private.coffee/api/interpreter",
+)
 
 
 def _overpass(query: str) -> dict:
@@ -41,21 +45,23 @@ def _overpass(query: str) -> dict:
     key = CACHE_DIR / (hashlib.sha1(query.encode()).hexdigest() + ".json")
     if key.exists() and time.time() - key.stat().st_mtime < 7 * 86400:
         return json.loads(key.read_text())
-    last = None
-    for attempt in range(3):
+    endpoints = dict.fromkeys((OSM_OVERPASS_URL, *OVERPASS_FALLBACK_URLS))
+    errors = []
+    for endpoint in endpoints:
         try:
-            r = requests.post(OSM_OVERPASS_URL, data={"data": query}, headers={"User-Agent": USER_AGENT}, timeout=90)
-            if r.status_code in (429, 504):
-                time.sleep(5 * (attempt + 1))
-                continue
+            r = requests.post(endpoint, data={"data": query}, headers={"User-Agent": USER_AGENT}, timeout=90)
             r.raise_for_status()
             data = r.json()
             key.write_text(json.dumps(data))
             return data
+        except requests.HTTPError as e:
+            status = e.response.status_code if e.response is not None else None
+            if status is not None and 400 <= status < 500 and status not in (408, 429):
+                raise RuntimeError(f"Overpass rejected the query at {endpoint}: {e}") from e
+            errors.append(f"{endpoint}: {e}")
         except requests.RequestException as e:
-            last = e
-            time.sleep(3 * (attempt + 1))
-    raise RuntimeError(f"Overpass failed: {last}")
+            errors.append(f"{endpoint}: {e}")
+    raise RuntimeError(f"Overpass failed on all {len(endpoints)} endpoints: {'; '.join(errors)}")
 
 
 def discover_area(name: str, lat: float, lon: float, radius_m: int) -> list[Venue]:
