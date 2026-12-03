@@ -1,26 +1,59 @@
-# Venue Planter Prototype
+# Storefront capture & planter visualisation: prototype
 
-Python-first prototype that discovers London venues, acquires frontage imagery, segments a client planter, and composites it onto the scene with shadows and QA gates.
+Finds independent London cafes, restaurants and salons with bare frontages, captures a usable photo of each
+venue's actual entrance, and composites the client's real planters in at the correct scale. Every accept/reject
+decision is automated and recorded.
 
-## Setup
+- **Live app:** <!-- APP_URL -->
+- **Design note:** [design.md](design.md), covering framing, fallbacks, scale, fidelity, rejection criteria and imagery rights
+- **Showcase run:** [venue-planter-prototype/showcase/](venue-planter-prototype/showcase/), the committed output of the run documented in design.md (`run.json` + images)
 
+## What happens for each venue
+1. **Discover**: OpenStreetMap (Overpass) returns venues, street centrelines and building footprints for 8 London high streets.
+2. **Prefilter**: rules reject chains, non-target categories, venues without a street address, and venues not at street level.
+3. **Capture the frontage**: the building footprint gives the facade's position and facing direction. Mapillary images are scored on
+   geometry (distance, obliquity, in front of the facade, in view). Panoramas are re-aimed with yaw/pitch/FOV. Claude finds the venue
+   by its signage, checks the entrance is usable, and localises the door. The frame is re-cropped on the door.
+   Fallback order: Street View (only if keyed), up to 3 Mapillary framings, then up to 3 website photos.
+4. **Venue fit**: reject frontages that are already well dressed, or that have no pavement space.
+5. **Composite**: the real product cutout is scaled from the door height (2.05 m) with a perspective
+   correction from the shopfront base and top lines. It's light-matched, given contact and cast shadows, and blended so that every
+   other pixel is left bit-identical.
+6. **QA**: deterministic checks (scene unaltered, door not blocked, scale ratio, product colour and structure fidelity), then a strict
+   Claude judge that sees the before, the after and the reference product photo.
+
+## Run it locally
 ```bash
-python -m venv .venv
-source .venv/bin/activate
+cd venue-planter-prototype
+python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env
+cp .env.example .env          # add ANTHROPIC_API_KEY and MAPILLARY_TOKEN
+# put the client's product photos in assets/products/ (heights in assets/products/products.json)
+
+streamlit run app/main.py                                  # browse the showcase run, or launch a live run
+python scripts/run_pipeline.py --target 3 --max 40         # CLI; writes outputs/runs/<id>/run.json
+python scripts/run_pipeline.py --target 3 --showcase       # same, and replaces showcase/
+python scripts/venue_table.py showcase                     # regenerate the venue tables in design.md
+pytest -q                                                  # offline tests: geometry, scale, compositing invariants, gates
 ```
 
-## Run
+## Deploying (Streamlit Community Cloud)
+New app → this repo → main file `venue-planter-prototype/app/main.py`. Under *Secrets*, add `ANTHROPIC_API_KEY` and
+`MAPILLARY_TOKEN`. Without secrets the app still serves the showcase run; the secrets are only needed for live runs.
 
-```bash
-streamlit run app/main.py
+## Layout
+```
+venue-planter-prototype/
+  app/main.py              Streamlit UI (before/after slider, selection funnel, every framing attempt)
+  src/discovery/           OSM discovery, facade geometry, prefilter rules
+  src/imagery/             Mapillary scoring + framing, website/Street View fallbacks, capture gate
+  src/compositing/         product cutouts, door-based scale/placement, render (light, shadow, blend)
+  src/quality/             composite rejection criteria
+  src/llm.py               all Claude vision prompts + Pydantic schemas
+  src/pipeline.py          orchestration, run.json
+  assets/products/         client reference photos (+ cached cutouts)
+  showcase/                committed run shown by default in the app
 ```
 
-Or run the pipeline directly:
-
-```bash
-python -c "from src.pipeline import Pipeline; from src.discovery.providers import MockVenueProvider; from src.imagery.providers import MockImageProvider; import numpy as np, cv2; p=np.zeros((300,200,3),dtype=np.uint8); p[:]=(60,120,60); cv2.rectangle(p,(40,40),(160,260),(90,150,90),-1); pipe=Pipeline(MockVenueProvider(),MockImageProvider(),p); print(pipe.run(51.5,-0.12))"
-```
-
-Outputs are written to `outputs/`. See `design.md` for architecture.
+Image credits: Mapillary contributors (CC BY-SA 4.0, per-image attribution in `run.json` and the app); map data
+© OpenStreetMap contributors (ODbL).

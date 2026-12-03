@@ -1,6 +1,12 @@
-numpy
-opencv-python
-pillow
-streamlit
-requests
-pytest
+# Used by Streamlit Community Cloud (repo root). Keep in sync with venue-planter-prototype/requirements.txt.
+anthropic>=2.16
+beautifulsoup4>=4.12
+numpy>=2.0
+opencv-python-headless>=4.10
+pandas>=2.2
+pydantic>=2.7
+python-dotenv>=1.0
+requests>=2.32
+streamlit>=1.40
+pytest>=8
+# optional, offline catalogue prep only (better foliage cutouts):  rembg[cpu]

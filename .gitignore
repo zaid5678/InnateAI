@@ -1,4 +1,9 @@
 __pycache__/
 *.pyc
 .env
+.venv/
+.pytest_cache/
+venue-planter-prototype/outputs/
 outputs/
+.streamlit/secrets.toml
+.DS_Store
