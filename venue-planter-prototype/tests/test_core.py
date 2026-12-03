@@ -102,6 +102,11 @@ def test_rejects_non_door_shaped_box():
     assert err and err.startswith("door_box_not_door_shaped")
 
 
+def test_accepts_narrow_single_door_box():
+    slots, _, err = placement.plan(1280, 960, (500, 300, 555, 565), "single", 0.9, 0.5, True, True)
+    assert err is None and len(slots) == 2
+
+
 # ----------------------------------------------------------------------------- compositing + QA
 
 def _product() -> np.ndarray:
@@ -210,6 +215,7 @@ def test_ollama_vision_call_validates_json_schema(monkeypatch):
     assert payload["url"] == "http://localhost:11434/api/chat"
     assert payload["body"]["model"] == "qwen2.5vl:7b"
     assert payload["body"]["format"]["properties"]["door_visible"]
+    assert payload["body"]["think"] is False
     assert len(payload["body"]["messages"][0]["images"]) == 1
     assert llm.usage_summary()["input_tokens"] == 12
     assert llm.usage_summary()["output_tokens"] == 8

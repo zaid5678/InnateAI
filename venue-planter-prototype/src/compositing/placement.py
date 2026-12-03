@@ -8,7 +8,7 @@ same depth as the door. Objects at the same depth share one pixels-per-metre, so
 
 The door is the most reliable reference object on every shopfront: standardised height,
 always present, always at ground level next to where planters go. Cross-check: the door's
-width/height ratio must look like a door (single 0.35-0.65, double 0.7-1.3); if not, the box
+width/height ratio must look like a door (single 0.20-0.75, double 0.7-1.3); if not, the box
 probably included a fanlight or display glazing and the frame is rejected rather than mis-scaled.
 """
 from __future__ import annotations
@@ -58,7 +58,7 @@ def plan(img_w: int, img_h: int, door: tuple[int, int, int, int], door_type: str
     x0, y0, x1, y1 = door
     dh, dw = y1 - y0, x1 - x0
     ratio = dw / dh if dh else 0
-    lo, hi = (0.7, 1.35) if door_type == "double" else (0.32, 0.75) if door_type == "single" else (0.32, 1.35)
+    lo, hi = (0.7, 1.35) if door_type == "double" else (0.2, 0.75) if door_type == "single" else (0.32, 1.35)
     info = {"door_px": [dw, dh], "door_w_h_ratio": round(ratio, 2), "door_height_m": DOOR_HEIGHT_M}
     if not (lo <= ratio <= hi):
         return [], info, f"door_box_not_door_shaped:{ratio:.2f}"

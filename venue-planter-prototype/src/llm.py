@@ -167,6 +167,7 @@ def _parse_vision(name: str, schema: type[T], max_tokens: int, system: str | Non
                 "messages": ollama_messages,
                 "stream": False,
                 "format": schema.model_json_schema(),
+                "think": False,
                 "options": {"temperature": 0, "num_predict": max_tokens},
             },
             timeout=300,
