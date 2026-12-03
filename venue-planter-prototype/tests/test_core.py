@@ -127,16 +127,16 @@ def test_composite_leaves_everything_else_untouched():
     after, allowed, _ = render.composite(scene, prod, slots, hard_shadows=True, shadow_direction="right")
     assert np.array_equal(after[allowed == 0], scene[allowed == 0])
     assert (after != scene).any()
-    fails, m = composite_qa.deterministic(scene, after, allowed, slots, door, prod)
+    fails, m = composite_qa.deterministic(scene, after, allowed, slots, door, prod, 0.9)
     assert fails == [], (fails, m)
 
 
 def test_qa_rejects_planter_over_door_and_bad_scale():
     scene, prod = _scene(), _product()
     door = (430, 300, 530, 505)
-    bad = [placement.Slot("left", 440, 250, 120, 255)]  # over the door AND as tall as the door
+    bad = [placement.Slot("left", 440, 250, 120, 255)]  # over the door AND as tall as the door (catalogue: 0.9 m)
     after, allowed, _ = render.composite(scene, prod, bad, False, "none")
-    fails, _ = composite_qa.deterministic(scene, after, allowed, bad, door, prod)
+    fails, _ = composite_qa.deterministic(scene, after, allowed, bad, door, prod, 0.9)
     assert any("blocks_door" in f for f in fails)
     assert any("scale_implausible" in f for f in fails)
 
@@ -147,7 +147,7 @@ def test_qa_detects_scene_tampering():
     slots, _, _ = placement.plan(960, 720, door, "single", 0.9, 0.5, True, False)
     after, allowed, _ = render.composite(scene, prod, slots, False, "none")
     after[10:20, 10:20] = 0  # someone "cleaned up" the facade
-    fails, _ = composite_qa.deterministic(scene, after, allowed, slots, door, prod)
+    fails, _ = composite_qa.deterministic(scene, after, allowed, slots, door, prod, 0.9)
     assert "scene_altered_outside_footprint" in fails
 
 

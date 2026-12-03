@@ -2,8 +2,8 @@
 
 Steps per planter:
   1. resample the cutout to the planned pixel size (INTER_AREA = proper low-pass when shrinking)
-  2. light match: partial transfer of the local scene's Lab luminance/contrast and colour cast
-     (partial on purpose - full transfer would recolour the product away from the reference),
+  2. light match: edge decontamination (no sky halos), one exposure gain in linear light from the local
+     scene patch, highlight compression under overcast skies, a tiny capped colour cast (never a hue change),
      plus sky-light shading (brighter top, occluded base) that flat studio lighting lacks
   3. optics match: blur to the scene's local sharpness, add matching sensor grain
   4. grounding: soft contact shadow + tight ambient-occlusion line at the base; a projected cast
@@ -21,7 +21,7 @@ import numpy as np
 from src.compositing.placement import Slot
 
 
-def _scene_stats(scene: np.ndarray, box: tuple[int, int, int, int]) -> tuple[np.ndarray, np.ndarray, float, float]:
+def _scene_stats(scene: np.ndarray, box: tuple[int, int, int, int]):
     x0, y0, x1, y1 = box
     roi = scene[max(0, y0):y1, max(0, x0):x1]
     lab = cv2.cvtColor(roi, cv2.COLOR_BGR2LAB).reshape(-1, 3).astype(np.float32)
@@ -29,26 +29,66 @@ def _scene_stats(scene: np.ndarray, box: tuple[int, int, int, int]) -> tuple[np.
     sharp = float(cv2.Laplacian(g, cv2.CV_32F).var())
     hp = g - cv2.GaussianBlur(g, (0, 0), 1.5)
     noise = float(1.4826 * np.median(np.abs(hp - np.median(hp))))
-    return lab.mean(0), lab.std(0), sharp, noise
+    return lab.mean(0), lab.std(0), sharp, noise, roi
 
 
-def _light_match(prod_bgr: np.ndarray, alpha: np.ndarray, s_mean: np.ndarray, s_std: np.ndarray) -> np.ndarray:
-    lab = cv2.cvtColor(prod_bgr, cv2.COLOR_BGR2LAB).astype(np.float32)
+def _to_linear(bgr: np.ndarray) -> np.ndarray:
+    x = bgr.astype(np.float32) / 255.0
+    return np.where(x <= 0.04045, x / 12.92, ((x + 0.055) / 1.055) ** 2.4)
+
+
+def _to_srgb(lin: np.ndarray) -> np.ndarray:
+    x = np.clip(lin, 0, 1)
+    return np.clip(np.where(x <= 0.0031308, x * 12.92, 1.055 * x ** (1 / 2.4) - 0.055) * 255, 0, 255).astype(np.uint8)
+
+
+def _luminance(lin: np.ndarray) -> np.ndarray:
+    return lin[..., 2] * 0.2126 + lin[..., 1] * 0.7152 + lin[..., 0] * 0.0722
+
+
+def _light_match(prod_bgr: np.ndarray, alpha: np.ndarray, scene_patch: np.ndarray, s_mean: np.ndarray, s_std: np.ndarray,
+                 hard: bool = False) -> np.ndarray:
+    """Re-expose the product for the scene's light.
+
+    Exposure is a single MULTIPLICATIVE gain in linear light (what a change of illumination actually
+    does), so dark materials stay proportionally dark instead of being crushed to black by an additive
+    shift. Gain = sqrt(scene/product mean luminance): half-way in log terms, because the scene patch's
+    luminance is part albedo, not just light. Saturation moves slightly toward the scene (sunlit foliage
+    in an overcast street is too vivid); hue is never changed (checked in QA).
+    """
     m = alpha > 0.5
     if m.sum() < 50:
         return prod_bgr
-    p_mean, p_std = lab[m].mean(0), lab[m].std(0) + 1e-3
-    L = lab[..., 0]
-    contrast = 1 + 0.2 * (np.clip(s_std[0] / p_std[0], 0.6, 1.4) - 1)
-    # asymmetric: studio shots are brighter than street scenes, so darkening is the common need; brightening
-    # a product from a light-coloured background patch (pale paving) just washes it out
-    shift = np.clip(0.3 * (s_mean[0] - p_mean[0]), -18, 6)
-    lab[..., 0] = (L - p_mean[0]) * contrast + p_mean[0] + shift
-    # ambient colour cast (scene a/b offset from neutral 128), transferred at 30% and capped so the
-    # product's own colour is never pulled more than a few dE toward the scene's materials
-    for c in (1, 2):
-        lab[..., c] += float(np.clip(0.3 * (s_mean[c] - 128), -5, 5))
+    lin = _to_linear(prod_bgr)
+    y_p = float(_luminance(lin)[m].mean()) + 1e-4
+    y_s = float(_luminance(_to_linear(scene_patch)).mean()) + 1e-4
+    gain = float(np.clip((y_s / y_p) ** 0.65, 0.3, 1.1))
+    lin = lin * gain
+    if not hard:
+        # overcast: no specular sun highlights - compress the brightest parts of a sunlit product shot
+        t = np.clip((lin - 0.15) / 0.6, 0, 1)
+        lin = lin * (1 - 0.35 * t * t * (3 - 2 * t))
+    out = _to_srgb(lin)
+    lab = cv2.cvtColor(out, cv2.COLOR_BGR2LAB).astype(np.float32)
+    # tiny ambient cast toward the scene's a/b offset, capped so neutral products stay neutral
+    lab[..., 1] += float(np.clip(0.25 * (s_mean[1] - 128), -2, 2))
+    lab[..., 2] += float(np.clip(0.25 * (s_mean[2] - 128), -2, 2))
     return cv2.cvtColor(np.clip(lab, 0, 255).astype(np.uint8), cv2.COLOR_LAB2BGR)
+
+
+def _decontaminate_edges(bgr: np.ndarray, alpha: np.ndarray) -> np.ndarray:
+    """Semi-transparent edge pixels (leaf fringes) still carry the colour of the background they were shot
+    against (often bright sky), which reads as a halo. Replace their colour with the nearby opaque colour
+    (normalised convolution); alpha is untouched, so the silhouette is unchanged."""
+    solid = (alpha > 0.95).astype(np.float32)
+    if solid.sum() < 50:
+        return bgr
+    k = max(3, int(min(bgr.shape[:2]) * 0.02) | 1)
+    num = cv2.GaussianBlur(bgr.astype(np.float32) * solid[..., None], (k, k), 0)
+    den = cv2.GaussianBlur(solid, (k, k), 0)[..., None] + 1e-4
+    fill = num / den
+    edge = ((alpha > 0.01) & (alpha <= 0.95))[..., None]
+    return np.where(edge & (den > 0.05), fill, bgr.astype(np.float32)).astype(np.uint8)
 
 
 def _ambient_shading(bgr: np.ndarray, hard: bool, direction: str) -> np.ndarray:
@@ -87,9 +127,14 @@ def _shadows(h: int, w: int, slot: Slot, alpha: np.ndarray, hard: bool, directio
     fw = (cols.max() - cols.min() + 1) if len(cols) else pw
     fcx = slot.x + (cols.min() + cols.max()) / 2 if len(cols) else cx
 
+    # broad ambient-occlusion pool: overcast sky light is blocked by the planter over a wide footprint
+    pool = np.zeros_like(S)
+    cv2.ellipse(pool, (int(fcx), int(by)), (int(fw * 1.1), max(3, int(fw * 0.32))), 0, 0, 360, 1.0, -1)
+    pool = cv2.GaussianBlur(pool, (0, 0), max(2.0, fw * 0.15)) * 0.28
+    # contact shadow: darker, tighter, visible beyond the pot's silhouette on the ground plane
     contact = np.zeros_like(S)
-    cv2.ellipse(contact, (int(fcx), int(by - 0.01 * slot.h)), (int(fw * 0.7), max(2, int(fw * 0.16))), 0, 0, 360, 1.0, -1)
-    contact = cv2.GaussianBlur(contact, (0, 0), max(1.5, fw * 0.07)) * (0.5 if hard else 0.62)
+    cv2.ellipse(contact, (int(fcx), int(by + 0.01 * slot.h)), (int(fw * 0.9), max(2, int(fw * 0.28))), 0, 0, 360, 1.0, -1)
+    contact = np.maximum(cv2.GaussianBlur(contact, (0, 0), max(1.5, fw * 0.06)) * (0.6 if hard else 0.75), pool)
     ao = np.zeros_like(S)
     cv2.ellipse(ao, (int(fcx), int(by - 0.005 * slot.h)), (int(fw * 0.53), max(1, int(fw * 0.05))), 0, 0, 360, 1.0, -1)
     ao = cv2.GaussianBlur(ao, (0, 0), max(1.0, fw * 0.02)) * 0.65
@@ -133,11 +178,12 @@ def composite(scene: np.ndarray, product_rgba: np.ndarray, slots: list[Slot],
     stats = []
     for i, s in enumerate(slots):
         # light/optics reference = the patch of facade + pavement the planter will stand in front of
-        s_mean, s_std, s_sharp, s_noise = _scene_stats(scene, (s.x - s.w, s.y, s.x + 2 * s.w, s.base_y + s.h // 8))
+        s_mean, s_std, s_sharp, s_noise, patch = _scene_stats(scene, (s.x - s.w, s.y, s.x + 2 * s.w, s.base_y + s.h // 8))
         stats.append(float(s_mean[0]))
         rgba = cv2.resize(product_rgba, (s.w, s.h), interpolation=cv2.INTER_AREA)
         bgr, a = rgba[..., :3], rgba[..., 3].astype(np.float32) / 255.0
-        bgr = _light_match(bgr, a, s_mean, s_std)
+        bgr = _decontaminate_edges(bgr, a)
+        bgr = _light_match(bgr, a, patch, s_mean, s_std, hard_shadows)
         bgr = _ambient_shading(bgr, hard_shadows, shadow_direction)
         bgr = _optics_match(bgr, a, s_sharp, s_noise, rng)
         shadow = np.maximum(shadow, _shadows(h, w, s, a, hard_shadows, shadow_direction))

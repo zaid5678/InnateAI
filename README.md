@@ -20,7 +20,7 @@ decision is automated and recorded.
    correction from the shopfront base and top lines. It's light-matched, given contact and cast shadows, and blended so that every
    other pixel is left bit-identical.
 6. **QA**: deterministic checks (scene unaltered, door not blocked, scale ratio, product colour and structure fidelity), then a strict
-   vision-model judge that sees the before, the after and the reference product photo.
+   vision-model judge that sees the before, the after and the product cutout.
 
 ## Run it locally
 ```bash
@@ -28,12 +28,12 @@ cd venue-planter-prototype
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env          # live runs need MAPILLARY_TOKEN; Anthropic is the default vision backend
-# put the client's product photos in assets/products/ (heights in assets/products/products.json)
+# product photos live in assets/products/ (heights in products.json). The shipped ones are openly
+# licensed stand-ins for the client's SKUs: replace them, update products.json, delete cutouts/
 
 # For live vision without an Anthropic key, install/run Ollama and pull the default vision model:
 ollama pull qwen2.5vl:7b
 # Then set VISION_BACKEND=ollama in .env (MAPILLARY_TOKEN is still required).
-
 streamlit run app/main.py                                  # browse the showcase run, or launch a live run
 python scripts/run_pipeline.py --target 3 --max 40         # CLI; writes outputs/runs/<id>/run.json
 python scripts/run_pipeline.py --target 3 --showcase       # same, and replaces showcase/
@@ -57,7 +57,7 @@ venue-planter-prototype/
   src/quality/             composite rejection criteria
   src/llm.py               vision prompts, provider adapters + Pydantic schemas
   src/pipeline.py          orchestration, run.json
-  assets/products/         client reference photos (+ cached cutouts)
+  assets/products/         product reference photos (+ cached cutouts). Currently two CC BY-SA stand-ins, see CREDITS.md
   showcase/                committed run shown by default in the app
 ```
 

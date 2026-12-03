@@ -1,0 +1,5 @@
+{
+  "fg_fraction": 0.203,
+  "touches_border": true,
+  "method": "rembg_isnet"
+}

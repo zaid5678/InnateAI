@@ -36,7 +36,10 @@ class Product:
         return self.rgba.shape[1] / self.rgba.shape[0]
 
     def reference_bgr(self) -> np.ndarray:
-        return cv2.imread(self.source_path, cv2.IMREAD_COLOR)
+        """The product exactly as it is composited (the cutout) on neutral grey: what the judge compares
+        against. The full source photo would add colour context (a blue wall, sky) the product doesn't carry."""
+        a = self.rgba[..., 3:].astype(np.float32) / 255.0
+        return (self.rgba[..., :3] * a + 200 * (1 - a)).astype(np.uint8)
 
 
 def _largest_component(mask: np.ndarray) -> np.ndarray:
@@ -146,8 +149,10 @@ def load_products(force: bool = False) -> list[Product]:
             rgba, method, info = cutout(cv2.imread(str(p), cv2.IMREAD_UNCHANGED))
             cv2.imwrite(str(cache), rgba)
             info_path.write_text(json.dumps({**info, "method": method}, indent=2))
-        out.append(Product(m.get("name", p.stem.replace("_", " ").title()), str(p), rgba,
-                           float(m.get("height_m", DEFAULT_HEIGHT_M)), method, info))
+        h_m = float(m.get("height_m", DEFAULT_HEIGHT_M))
+        if not 0.3 <= h_m <= 2.4:
+            raise ValueError(f"{p.name}: catalogue height {h_m} m outside 0.3-2.4 m")
+        out.append(Product(m.get("name", p.stem.replace("_", " ").title()), str(p), rgba, h_m, method, info))
     return out
 
 

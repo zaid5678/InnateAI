@@ -67,10 +67,15 @@ def plan(img_w: int, img_h: int, door: tuple[int, int, int, int], door_type: str
 
     use_lines = False
     if base_line and top_line:
+        # Trust the model for the line's SLOPE (perspective), but anchor it at the measured threshold:
+        # the refined door box is more precise than a line drawn across the whole frontage.
+        off = y1 - line_y(base_line, dcx)
+        base_line = (base_line[0], base_line[1] + off, base_line[2], base_line[3] + off)
         hb = line_y(base_line, dcx) - line_y(top_line, dcx)
-        off = abs(line_y(base_line, dcx) - y1)
-        use_lines = off <= 0.12 * dh and 0.8 * dh <= hb <= 2.5 * dh
-        info["facade_lines"] = {"base_vs_threshold_px": round(off), "facade_h_at_door_px": round(hb), "used": use_lines}
+        slope = abs((base_line[3] - base_line[1]) / (base_line[2] - base_line[0] + 1e-6))
+        use_lines = 0.8 * dh <= hb <= 2.5 * dh and slope < 0.6
+        info["facade_lines"] = {"anchor_shift_px": round(off), "facade_h_at_door_px": round(hb),
+                                "base_slope": round(slope, 3), "used": use_lines}
 
     def local(xc: float) -> tuple[float, float]:
         """(scale factor vs door, ground y) at image column xc."""

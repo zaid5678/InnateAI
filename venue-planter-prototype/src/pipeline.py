@@ -51,7 +51,7 @@ def composite_venue(res: VenueResult, cap: capture.Captured, products: list[Prod
         after, allowed, rinfo = render.composite(before, prod.rgba, slots, v.hard_shadows, v.shadow_direction,
                                                  seed=attempt)
         rinfo.pop("alpha", None)
-        fails, metrics = composite_qa.deterministic(before, after, allowed, slots, cap.door, prod.rgba)
+        fails, metrics = composite_qa.deterministic(before, after, allowed, slots, cap.door, prod.rgba, prod.height_m)
         judge = {}
         if not fails:
             vf, judge = composite_qa.vision(before, after, prod.reference_bgr(), res.venue.name)

@@ -129,13 +129,15 @@ Street View coverage would raise that substantially, but see §5.
 ## 3. Compositing the client's real planters
 
 ### 3.1 Product fidelity: never let a model redraw the product
-The composited pixels **are** the client's reference photo pixels. Each SKU is cut out once from its reference
+The composited pixels **are** the client's reference photo pixels. (The brief's three client photos weren't available, so the prototype
+uses two openly licensed photos of real planters as stand-ins: see `assets/products/CREDITS.md`, which also lists two candidate photos that
+catalogue QA rejected.) Each SKU is cut out once from its reference
 photo during catalogue prep (`compositing/products.py`, cached in `assets/products/cutouts/`). This uses `rembg`/IS-Net when installed;
 otherwise GrabCut seeded from the studio backdrop colour, then largest-component cleanup, small-hole fill, a 1 px erode
 to remove halo, and a 1 px feather. At 5,000 venues a week that's a per-SKU cost, QA'd once by a person, not per venue.
 
 Downstream, the product only gets resampled, a bounded colour grade and blur/grain. QA then checks the result against the
-raw cutout at the same size: mean CIE ΔE ≤ 14 and luminance correlation ≥ 0.90 (§4). A generative model would be
+raw cutout at the same size: hue shift ≤ 15° and luminance-structure correlation ≥ 0.90 (§4). A generative model would be
 better at harmonising light, but it can quietly change the pot's shape, finish or planting, so it's excluded from the product
 pixels by design. If one were added later, it should be limited to the shadow and contact region, with the product layer pasted
 back on top and the same fidelity check run afterwards.
@@ -160,22 +162,27 @@ planter_px     = product.height_m × px_per_m × k(x)
   and top line (the bottom of the fascia). These are two horizontal parallel lines on the facade plane, so the image distance between them at
   column *x* is proportional to the local scale: `k(x) = H(x)/H(door)`, clamped to 0.6–1.6. Each planter's base is placed
   **on** the base line at its own *x*. On an oblique shopfront, that means the far planter is smaller and higher in the frame, as
-  it should be. The lines are only used if they agree with the door: the base line at the door centre must be within 12% of the threshold, and the
-  facade height must be 0.8–2.5× the door height. Otherwise the code falls back to k = 1 with a horizontal ground line at the threshold.
+  it should be. The model's base line supplies the slope (perspective), but it's anchored at the measured door threshold, because the
+  refined door box is more precise than a line drawn across the whole frontage. The lines are only used if the facade height at the
+  door is 0.8–2.5× the door height and the base slope is below 0.6. Otherwise the code falls back to k = 1 with a horizontal ground line
+  at the threshold. (Without the anchoring, the first real test placed the pot a metre out on the pavement, visibly floating.)
 - **Placement.** A symmetric pair flanking the door, 0.15 m clear of the frame, on whichever sides the vision verdict
   reported as clear. Any planter that would be cut off by the frame edge is dropped. At least one has to fit.
 - **Next steps if I had more time:** monocular depth (e.g. Depth Anything) or vanishing-point estimation to fit a ground plane
   instead of relying on two model-drawn lines, and the door's width as a second, independent scale estimate.
 
 ### 3.3 Light, optics, grounding (`compositing/render.py`)
-- **Light**: a partial Lab transfer from the patch of facade and pavement the planter will stand in front of. That's 30% of the
-  luminance gap, capped asymmetrically at −18/+6 because studio shots are usually brighter than streets. Contrast moves 20% of the way, and the
-  ambient a/b cast is capped at ±5. On top of that, sky-light shading: the top of the product is slightly brighter, and the base falls off into ground occlusion, with
-  side falloff away from the sun in hard light. All of this is bounded by the ΔE check.
+- **Edges**: leaf-fringe pixels still carry the colour of the background they were photographed against (often bright sky), so
+  their colour is replaced by nearby opaque colour (normalised convolution). Alpha is untouched, so there are no halos and no silhouette change.
+- **Light**: one **multiplicative exposure gain in linear light**, `(Y_scene_patch / Y_product)^0.65` clipped to 0.3–1.1, where the
+  patch is the facade and pavement the planter will stand in front of. Multiplicative because that's what a change of illumination does; an
+  additive Lab shift (my first version) crushed a dark grey pot to near-black, which then read as navy. Under overcast skies, sunlit
+  highlights are compressed by up to 35%. The a/b cast is capped at ±2, so neutral products stay neutral. The hue is never changed, and QA checks that.
+  On top of that, sky-light shading: the top of the product is slightly brighter, and the base falls off into ground occlusion, with side falloff away from the sun in hard light.
 - **Optics**: Gaussian blur to match the local Laplacian sharpness, plus Gaussian grain matched to the local noise (robust
   MAD of the high-pass).
-- **Grounding**: a soft contact-shadow ellipse sized from the pot's actual footprint (from the bottom 10% of the alpha), plus a tight
-  ambient-occlusion line. If the vision verdict reports hard sunlight, a projected cast shadow is added: the flipped
+- **Grounding**: a contact shadow sized from the pot's actual footprint (from the bottom 10% of the alpha), centred slightly in front of
+  the base so it reads in front of the pot, a broad faint ambient-occlusion pool, and a tight occlusion line. If the vision verdict reports hard sunlight, a projected cast shadow is added: the flipped
   alpha, squashed onto the ground and sheared in the scene's own shadow direction.
 - **Building untouched**: after blending, every pixel outside (planter alpha ∪ shadow) is copied back from the input.
   QA then verifies that bit-exactly.
@@ -191,9 +198,9 @@ because a different SKU won't fix it.
 | Scene integrity | 0 changed pixels outside the planter+shadow footprint; footprint ≤ 25% of frame | "Building left unaltered" is a hard requirement |
 | Doorway | no planter overlaps the door's x-range by > 5% | Blocking access is the fastest way to lose the owner |
 | In frame | every planter fully inside the image | Cut-off products look broken |
-| Scale | planter height / door height in 0.25–0.70 | Below that is toy-sized; above it, wheelie-bin-sized. Catches bad door boxes |
-| Product fidelity | ΔE ≤ 14, luminance corr ≥ 0.90 vs raw cutout | It must be *their* product, not a recoloured approximation |
-| Vision judge (`llm.judge_composite`, sees before, after **and the reference photo**) | realism ≥ 7/10; scale, grounding, perspective, lighting, product match and unaltered scene all true; not blocking the entrance | Perceptual failures code can't measure: "looks pasted on", halos, a floating pot |
+| Scale | (planter/door height) ÷ (catalogue height / 2.05 m) within 0.6–1.6; catalogue heights must be 0.3–2.4 m | Bounds the perspective correction; absolute size comes from the door plus the catalogue, and the judge checks it perceptually |
+| Product fidelity | chroma-weighted hue shift ≤ 15°, luminance-structure corr ≥ 0.90 vs the raw cutout | It must be *their* product. Hue and structure are invariant to re-exposure, so lighting a product for the scene isn't penalised, but recolouring or reshaping it is. (A Lab ΔE gate wrongly failed a correctly darkened terracotta pot) |
+| Vision judge (`llm.judge_composite`, sees before, after **and the product cutout** on neutral grey) | realism ≥ 7/10; scale, grounding, perspective, lighting, product match and unaltered scene all true; not blocking the entrance | Perceptual failures code can't measure: "looks pasted on", halos, a floating pot |
 
 Upstream rejections (wrong business, invisible door, already dressed) are listed in §2.4 and §1.
 
@@ -249,6 +256,8 @@ human approving individual images.
 - Planters are composited as a 2D card. That's correct for round SKUs at eye level, and wrong for square SKUs seen obliquely (§3.1).
 - The ground-line and scale model relies on two vision-drawn lines plus the door. It's robust on flat pavements, but weaker on steps,
   slopes and recessed entrances.
-- Lighting is matched statistically, not physically. There's no relighting, so hard directional light on a matte studio shot can still read as flat;
-  the judge catches the worst cases.
+- Lighting is matched statistically, not physically. There's no relighting. A product photographed in hard sun and dropped
+  into an overcast street still reads as "lit differently", and this was the judge's main remaining complaint in testing
+  (realism 6/10 on a dim 360° frame). The client's studio photography, lit diffusely, removes most of this. The next step
+  would be generative harmonisation limited to the shadow and contact region, with the product layer pasted back and the same fidelity check re-run.
 - Throughput is limited by London Mapillary coverage, not by the code; Street View would fix it once licensed (§5).
